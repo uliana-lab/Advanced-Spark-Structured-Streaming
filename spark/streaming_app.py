@@ -1,5 +1,5 @@
 from pyspark.sql import SparkSession
-from pyspark.sql.functions import col, from_json, get_json_object, when, window
+from pyspark.sql.functions import col, from_json, get_json_object, when, window, session_window
 from schema import event_schema
 
 
@@ -71,6 +71,18 @@ sliding_query = (sliding.writeStream
     .outputMode("append")
     .option("path", "output/sliding")
     .option("checkpointLocation", "checkpoints/sliding")
+    .start())
+
+# A session closes after 2 minutes without events from that device
+session = (valid_wm
+    .groupBy(session_window("event_time", "5 minutes"), "device_id")
+    .count())
+
+session_query = (session.writeStream
+    .format("json")
+    .outputMode("append")
+    .option("path", "output/session")
+    .option("checkpointLocation", "checkpoints/session")
     .start())
 
 spark.streams.awaitAnyTermination()  # keep both queries running
