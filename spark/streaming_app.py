@@ -61,4 +61,16 @@ tumbling_query = (tumbling.writeStream
     .option("checkpointLocation", "checkpoints/tumbling")
     .start())
 
+# Same count, but a new 5-minute window starts every minute
+sliding = (valid_wm
+    .groupBy(window("event_time", "5 minutes", "1 minute"), "device_id")
+    .count())
+
+sliding_query = (sliding.writeStream
+    .format("json")
+    .outputMode("append")
+    .option("path", "output/sliding")
+    .option("checkpointLocation", "checkpoints/sliding")
+    .start())
+
 spark.streams.awaitAnyTermination()  # keep both queries running
