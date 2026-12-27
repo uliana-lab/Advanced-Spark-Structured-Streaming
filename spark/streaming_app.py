@@ -1,4 +1,6 @@
 from pyspark.sql import SparkSession
+from pyspark.sql.functions import col, from_json, get_json_object, when
+from schema import event_schema
 
 spark = (SparkSession.builder
     .appName("AdvancedStreaming")
@@ -17,9 +19,36 @@ raw = (spark.readStream
 # Kafka gives bytes, so convert them to text
 events = raw.selectExpr("CAST(value AS STRING) AS raw_value")
 
-query = (events.writeStream
-    .format("console")
-    .option("truncate", False)  # show full lines
+# Apply the schema: JSON text becomes columns
+parsed = (events
+    .withColumn("e", from_json("raw_value", event_schema))
+    .select("raw_value", "e.*")
+    .withColumn("event_time", col("event_time").cast("timestamp"))
+    .withColumn("temp_number", col("temperature").cast("double")))
+
+# The first rule that matches gives the reason; no match = null = valid
+checked = parsed.withColumn("reason",
+    when(get_json_object("raw_value", "$").isNull(), "malformed JSON")
+    .when(col("event_time").isNull(), "missing or invalid event_time")
+    .when(col("device_id").isNull(), "missing device_id")
+    .when(col("temperature").isNotNull() & col("temp_number").isNull(), "temperature is not a number")
+    .when(col("temp_number") == -999, "temperature is -999 (sensor error)"))
+
+valid = checked.filter(col("reason").isNull()).select("device_id", "event_time", "temp_number", "country")
+invalid = checked.filter(col("reason").isNotNull()).select("raw_value", "reason")
+
+# Invalid events go to JSON files
+invalid_query = (invalid.writeStream
+    .format("json")
+    .option("path", "output/invalid")
+    .option("checkpointLocation", "checkpoints/invalid")
     .start())
 
-query.awaitTermination() 
+# Valid events go to the console
+valid_query = (valid.writeStream
+    .format("console")
+    .option("truncate", False)
+    .option("checkpointLocation", "checkpoints/valid")
+    .start())
+
+spark.streams.awaitAnyTermination()  # keep both queries running
