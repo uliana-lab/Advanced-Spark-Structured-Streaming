@@ -1,10 +1,12 @@
 from pyspark.sql import SparkSession
-from pyspark.sql.functions import col, from_json, get_json_object, when
+from pyspark.sql.functions import col, from_json, get_json_object, when, window
 from schema import event_schema
+
 
 spark = (SparkSession.builder
     .appName("AdvancedStreaming")
     .config("spark.jars.packages", "org.apache.spark:spark-sql-kafka-0-10_2.12:3.5.1")
+    .config("spark.sql.shuffle.partitions", 4)
     .getOrCreate())
 spark.sparkContext.setLogLevel("ERROR")  # hide INFO/WARN messages
 
@@ -44,11 +46,19 @@ invalid_query = (invalid.writeStream
     .option("checkpointLocation", "checkpoints/invalid")
     .start())
 
-# Valid events go to the console
-valid_query = (valid.writeStream
-    .format("console")
-    .option("truncate", False)
-    .option("checkpointLocation", "checkpoints/valid")
+# Wait up to 10 minutes (in event time) for late events
+valid_wm = valid.withWatermark("event_time", "10 minutes")
+
+# Count events per device in fixed 5-minute windows
+tumbling = (valid_wm
+    .groupBy(window("event_time", "5 minutes"), "device_id")
+    .count())
+
+tumbling_query = (tumbling.writeStream
+    .format("json")
+    .outputMode("append")  # write each window once, when it is final
+    .option("path", "output/tumbling")
+    .option("checkpointLocation", "checkpoints/tumbling")
     .start())
 
 spark.streams.awaitAnyTermination()  # keep both queries running
