@@ -85,4 +85,10 @@ session_query = (session.writeStream
     .option("checkpointLocation", "checkpoints/session")
     .start())
 
+    # TEMPORARY: output mode test
+mode_test = (session.writeStream
+    .format("console")
+    .outputMode("update")
+    .start())
+
 spark.streams.awaitAnyTermination()  # keep both queries running
